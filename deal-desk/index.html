@@ -23,7 +23,7 @@ h1{font-size:clamp(30px,4vw,44px)}h2{font-size:24px}h3{font-size:17px}
 .sub{color:var(--mute);font-size:14px;margin-top:6px}
 .ledger{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-top:18px}
 .ledger div{background:var(--bg);padding:12px 14px}
-.ledger b{display:block;font-size:clamp(22px,2.6vw,30px);font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ledger b{display:block;font-size:clamp(22px,2.6vw,30px);font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .ledger span{font-size:13px;color:var(--mute)}
 .ledger .owed b{color:var(--cm)}
 nav{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5;padding:0 max(5vw,16px)}
@@ -318,11 +318,16 @@ function openDeal(id){
   }
   if(d.threadId)$('#dRefresh').onclick=async()=>{
     const b=$('#dRefresh');b.disabled=true;b.textContent='Reading thread…';
-    try{const x=await extractDeal(d.threadId);const ch=[];
-      for(const k of ['stage','fee','draftDue','postDate','deliverables','usage','exclusivity','paymentTerms','brief','contact'])
-        if(x[k]!==undefined&&x[k]!==''&&x[k]!==null&&String(x[k])!==String(d[k]??'')){d[k]=x[k];ch.push(k)}
-      if(x.summary)d.notes=(d.notes?d.notes+'\n':'')+ymd(new Date())+': '+x.summary;
-      putDeal(d);dlg.close();toast(ch.length?'Updated from email: '+ch.join(', '):'Email shows nothing new.');
+    try{const x=await extractDeal(d.threadId);const ch=[],conf=[];
+      const order=[...STAGES,'Declined'];
+      if(order.includes(x.stage)&&(x.stage==='Declined'||order.indexOf(x.stage)>order.indexOf(d.stage))){d.stage=x.stage;ch.push('stage → '+x.stage)}
+      for(const k of ['fee','draftDue','postDate','deliverables','usage','exclusivity','paymentTerms','brief','contact']){
+        const v=x[k];if(v===undefined||v===null||v==='')continue;
+        if(d[k]===undefined||d[k]===''){d[k]=k==='fee'?(Number(v)||''):String(v);ch.push(k)}
+        else if(String(v)!==String(d[k])&&k!=='brief')conf.push(k+': email says '+String(v).slice(0,80))}
+      const line=[x.summary,conf.length?'Differs from your record, not changed: '+conf.join('; '):''].filter(Boolean).join(' ');
+      if(line)d.notes=(d.notes?d.notes+'\n':'')+ymd(new Date())+': '+line;
+      putDeal(d);dlg.close();toast((ch.length?'Updated from email: '+ch.join(', ')+'.':'Nothing new to fill in.')+(conf.length?' '+conf.length+' difference(s) noted in Notes.':''),6000);
     }catch(e){b.disabled=false;b.textContent='Update from email';toast(fail(e,'Gmail'),7000)}
   };
 }
@@ -489,6 +494,8 @@ async function syncVidiq(){
   const b=$('#sync');b.disabled=true;b.textContent='Syncing…';
   const from=new Date(today());from.setDate(from.getDate()-56);
   try{const r=await tool('vidIQ','vidiq_social_post_list',{from:from.toISOString(),to:new Date().toISOString(),statuses:['completed'],limit:50});
+    const dest=(r&&Array.isArray(r.destinations))?r.destinations:null;
+    if(dest&&!dest.length){toast('vidIQ has no published posts from the last 8 weeks. It only sees posts made through vidIQ, so mark posts Published here instead.',8000);return}
     const rows=await ask(UNTRUSTED+'Normalise these published social posts. Return JSON {"posts":[{"key":"stable id from the data","title":"first 80 chars of text","platform":"Instagram|TikTok|YouTube|YouTube Shorts|LinkedIn|X|Threads","date":"YYYY-MM-DD local"}]}. Use only rows in the data.\n<data>'+JSON.stringify(r).slice(0,30000)+'</data>','quick');
     const have=new Set(Object.values(S.posts).map(p=>p.extKey).filter(Boolean));let n=0;
     for(const x of (rows.posts||[])){const k='vq:'+String(x.key);if(have.has(k)||!parseD(x.date))continue;const p={id:uid(),extKey:k,title:String(x.title||'Post'),date:String(x.date).slice(0,10),time:'',status:'Published',platforms:PLATFORMS.includes(x.platform)?[x.platform]:[],notes:'Imported from vidIQ',captions:{},updatedAt:Date.now()};S.posts[p.id]=p;save('post_'+p.id,p);have.add(k);n++}
@@ -550,7 +557,7 @@ route();renderSetup();renderAll();
       else if(d.id==='settings')S.settings={...S.settings,...v,platforms:Array.isArray(v.platforms)?v.platforms.map(String):S.settings.platforms,ignored:Array.isArray(v.ignored)?v.ignored.map(String):[]};}
     S.deals=deals;S.posts=posts;
     const n=Object.keys(deals).length;
-    $('#status').textContent=(n?n+' partnerships tracked':'No partnerships yet: scan your inbox or add one')+'. Saved privately to your account'+(notes.length?'; '+notes.join(', '):'')+'.';
+    $('#status').textContent=(n?n+(n===1?' partnership':' partnerships')+' tracked':'No partnerships yet: scan your inbox or add one')+'. Saved privately to your account'+(notes.length?'; '+notes.join(', '):'')+'.';
     renderSetup();renderAll();
   },e=>{clearTimeout(timer);$('#status').textContent='Saving stopped working in this view ('+(e&&e.code||'error')+'). Reload to reconnect.'});
 })();
